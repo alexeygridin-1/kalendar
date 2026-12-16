@@ -1,8 +1,9 @@
 import streamlit as st
 from db import db_query
 
+
 # окно настроек календаря
-@st.dialog("Настройки календаря") # функция откроется в красивом окне
+@st.dialog("Настройки календаря")  # функция откроется в красивом окне
 # смена цвета, длительности и возможность поделиться доступом
 def calendar_settings_modal(cal_id):
     cal_info = db_query("SELECT NAME, COLOR, DEFAULT_DURATION FROM CALENDARS WHERE ID = ?", (cal_id,), fetch=True)
@@ -15,7 +16,7 @@ def calendar_settings_modal(cal_id):
     st.write("Цвет календаря:")
     colors = ["#e74c3c", "#2ecc71", "#e67e22", "#9b59b6", "#3498db", "#f1c40f", "#95a5a6"]
     cols = st.columns(7)
-    # прохожусь по индексам от 0 до 6 чтобы взять колонку и цвет
+    # прохожусь по индексам тобы взять колонку и цвет
     for i in range(len(cols)):
         with cols[i]:
             color_hex = colors[i]
@@ -31,7 +32,6 @@ def calendar_settings_modal(cal_id):
                 </style>""", unsafe_allow_html=True)
             if st.button(" ", key=f"settings_color_{i}"):
                 db_query("UPDATE CALENDARS SET COLOR = ? WHERE ID = ?", (colors[i], cal_id))
-                st.rerun()
 
     # настройка длительности
     new_duration = st.number_input("Длительность встречи по умолчанию (мин)", min_value=15, max_value=1440,
@@ -109,7 +109,6 @@ def create_calendar_modal():
                 </style>""", unsafe_allow_html=True)
             if st.button(" ", key=f"color_btn_{i}"):
                 st.session_state.selected_color = color_hex
-                st.rerun()
 
     if st.button("Создать", type="primary", use_container_width=True):
         if new_cal_name:
@@ -132,9 +131,14 @@ VALUES (?, ?, ?, ?, ?) RETURNING ID""", (st.session_state.user_id, new_cal_name,
 def create_template_modal():
     tpl_name = st.text_input("Название шаблона")
     tpl_duration = st.number_input("Длительность (в минутах)", min_value=15, max_value=1440, value=60, step=15)
+    tpl_remind = st.number_input("Напомнить за (мин)", min_value=0, max_value=1440, value=15, step=5)
     if st.button("Сохранить шаблон", type="primary"):
         if tpl_name:
-            db_query("INSERT INTO TEMPLATES (USER_ID, NAME, DURATION) VALUES (?, ?, ?)",
-                     (st.session_state.user_id, tpl_name, tpl_duration))
+            res = db_query("INSERT INTO TEMPLATES (USER_ID, NAME, DURATION) VALUES (?, ?, ?) RETURNING ID",
+                           (st.session_state.user_id, tpl_name, tpl_duration), fetch=True)
+            if res:
+                tpl_id = res[0][0]
+                db_query("INSERT INTO TEMPLATE_NOTES (TEMPLATE_ID, MINUTES, CHANNEL) VALUES (?, ?, 'Push')",
+                         (tpl_id, tpl_remind))
             st.success("Шаблон создан!")
             st.rerun()
