@@ -3,8 +3,7 @@ from db import db_query
 
 # отрисовка экрана
 def show_auth_screen():
-    st.markdown("""
-        <style>
+    st.markdown("""<style>
         /* ввод по центру */
         div[data-testid="stVerticalBlockBorderWrapper"] {
             border-radius: 16px;
@@ -28,8 +27,7 @@ def show_auth_screen():
             font-weight: bold;
             height: 45px;
         }
-        </style>
-    """, unsafe_allow_html=True)
+        </style>""", unsafe_allow_html=True)
 
     # делю экран на 3 части и помещаю входное окно в центр
     col1, col2, col3 = st.columns([1, 1.5, 1])
