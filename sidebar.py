@@ -1,6 +1,8 @@
 import streamlit as st
+import time
 from db import db_query
 from calendar_window import create_calendar_modal, create_template_modal, calendar_settings_modal
+
 
 # левое меню
 def show_sidebar():
@@ -15,6 +17,58 @@ def show_sidebar():
                 st.session_state.user_id = None
                 st.session_state.selected_calendar_ids = []
                 st.rerun()
+
+        # Удаление аккаунта
+        with st.popover("Удалить аккаунт", use_container_width=True):
+            st.write("Вы уверены, что хотите удалить аккаунт?")
+            st.write("Все ваши календари и события будут безвозвратно удалены.")
+            if st.button("Да, удалить аккаунт", type="primary", use_container_width=True):
+                user_id = st.session_state.user_id
+
+                db_query("UPDATE USERS SET MAIN_CALENDAR_ID = NULL WHERE ID = ?", (user_id,))
+
+                user_templates = db_query("SELECT ID FROM TEMPLATES WHERE USER_ID = ?", (user_id,), fetch=True)
+                if user_templates:
+                    for t in user_templates:
+                        db_query("DELETE FROM TEMPLATE_NOTES WHERE TEMPLATE_ID = ?", (t[0],))
+                db_query("DELETE FROM TEMPLATES WHERE USER_ID = ?", (user_id,))
+
+                user_events = db_query("SELECT ID FROM EVENTS WHERE CREATOR_ID = ?", (user_id,), fetch=True)
+                if user_events:
+                    for e in user_events:
+                        db_query("DELETE FROM NOTES WHERE EVENT_ID = ?", (e[0],))
+                        db_query("DELETE FROM MEMBERS WHERE EVENT_ID = ?", (e[0],))
+                        db_query("DELETE FROM RULES WHERE EVENT_ID = ?", (e[0],))
+                db_query("DELETE FROM EVENTS WHERE CREATOR_ID = ?", (user_id,))
+
+                user_cals = db_query("SELECT ID FROM CALENDARS WHERE OWNER_ID = ?", (user_id,), fetch=True)
+                if user_cals:
+                    for c in user_cals:
+                        cal_events = db_query("SELECT ID FROM EVENTS WHERE CALENDAR_ID = ?", (c[0],), fetch=True)
+                        if cal_events:
+                            for e in cal_events:
+                                db_query("DELETE FROM NOTES WHERE EVENT_ID = ?", (e[0],))
+                                db_query("DELETE FROM MEMBERS WHERE EVENT_ID = ?", (e[0],))
+                                db_query("DELETE FROM RULES WHERE EVENT_ID = ?", (e[0],))
+                        db_query("DELETE FROM EVENTS WHERE CALENDAR_ID = ?", (c[0],))
+                        db_query("DELETE FROM SHARES WHERE CALENDAR_ID = ?", (c[0],))
+
+                db_query("DELETE FROM CALENDARS WHERE OWNER_ID = ?", (user_id,))
+
+                db_query("DELETE FROM SHARES WHERE USER_ID = ?", (user_id,))
+                db_query("DELETE FROM MEMBERS WHERE USER_ID = ?", (user_id,))
+                db_query("DELETE FROM NOTES WHERE USER_ID = ?", (user_id,))
+
+                success = db_query("DELETE FROM USERS WHERE ID = ?", (user_id,))
+
+                if success:
+                    st.session_state.user_id = None
+                    st.session_state.selected_calendar_ids = []
+                    st.success("Аккаунт успешно удален!")
+                    time.sleep(1)
+                    st.rerun()
+                else:
+                    st.error("Не удалось удалить аккаунт. Возможно, остались связанные данные.")
 
         st.divider()
 
@@ -34,22 +88,30 @@ def show_sidebar():
             div[data-testid="stPopoverBody"] .stButton > button:hover { background-color: rgba(128, 128, 128, 0.1) !important; }
             div[data-testid="stPopoverBody"] div[class*="st-key-del_"] button { color: #e74c3c !important; }
             div[data-testid="stPopoverBody"] div[class*="st-key-del_"] button:hover { background-color: rgba(231, 76, 60, 0.1) !important; }
+            div[data-testid="stPopover"] button {
+                justify-content: center !important;
+                padding: 0.25rem 0.5rem !important;
+            }
+
             .stCheckbox { margin-bottom: -15px; }
             </style>""", unsafe_allow_html=True)
-        # открытие окна создания в правой части
+        # желтая кнопка открывает окно создания события
         if st.button("+ Создать событие", key="create_btn", use_container_width=True):
             st.session_state.selected_template_name = None
             st.session_state.selected_template_duration = None
             st.session_state.selected_template_all_day = False
+            st.session_state.selected_template_remind_minutes = None
+            st.session_state.selected_template_repeat = "Не повторять"
+            st.session_state.selected_template_repeat_count = 1
+            st.session_state.pop("repeat_count", None)
             st.session_state.show_create_modal = True
-
         col_title, col_add = st.columns([4, 1])
         with col_title:
             st.markdown("Мои календари")
         with col_add:
             if st.button("+", help="Добавить календарь", key="add_cal_btn"):
                 create_calendar_modal()
-        # достаю список календарей по алфавиту
+        # достаю список календарей, соединяю табл календарей с табл пользователей чтобы узнать основной календарь и табл доступа
         calendars = db_query("""SELECT C.ID, C.NAME, C.COLOR, U.MAIN_CALENDAR_ID, C.OWNER_ID, S.ROLE
         FROM CALENDARS C JOIN USERS U ON C.OWNER_ID = U.ID LEFT JOIN SHARES S ON C.ID = S.CALENDAR_ID AND S.USER_ID = ?
         WHERE C.OWNER_ID = ? OR S.USER_ID = ? ORDER BY C.NAME
@@ -79,12 +141,13 @@ def show_sidebar():
                 cal_id, name, color, main_cal_id, owner_id, shared_role = cal
                 is_main = (cal_id == main_cal_id)
                 label = f"{name} (Осн.)" if is_main else name
+                col_dot, col_cb, col_menu = st.columns([1, 8, 1])
 
-                col_cb, col_menu = st.columns([5, 1])
-                with col_cb:
+                with col_dot:
                     st.markdown(
-                        f"""<div style="display: flex; align-items: center;"><div style="background-color:{color}; width:14px; height:14px; border-radius:50%; margin-right:8px; margin-top:-15px;"></div></div>""",
+                        f"""<div style="background-color:{color}; width:14px; height:14px; border-radius:50%; margin-top: 9px;"></div>""",
                         unsafe_allow_html=True)
+                with col_cb:
                     # рисую галочку, при нажатии id календаря добавляю или удаляю из памяти
                     is_checked = st.checkbox(label, value=(cal_id in st.session_state.selected_calendar_ids),
                                              key=f"cb_{cal_id}")
@@ -97,7 +160,7 @@ def show_sidebar():
 
                 with col_menu:
                     if owner_id == st.session_state.user_id:
-                        # кнопка доп настройки - 3 точки рядом с календарем
+                        # кнопка с тремя точками где доп настройка
                         with st.popover("⋮"):
                             st.markdown("<p style='margin-bottom: 5px; font-size: 14px;'>Цвет:</p>",
                                         unsafe_allow_html=True)
@@ -162,27 +225,33 @@ def show_sidebar():
             if st.button("+", help="Создать свой шаблон", key="add_tpl_btn"):
                 create_template_modal()
 
-        db_templates = db_query("SELECT ID, NAME, DURATION FROM TEMPLATES WHERE USER_ID = ?",
+        db_templates = db_query("""SELECT T.ID, T.NAME, T.DURATION,
+                                          (SELECT MAX(TN.MINUTES) FROM TEMPLATE_NOTES TN WHERE TN.TEMPLATE_ID = T.ID)
+                                   FROM TEMPLATES T WHERE T.USER_ID = ?""",
                                 (st.session_state.user_id,), fetch=True)
         if db_templates:
             for tpl in db_templates:
-                tpl_id, tpl_name, tpl_duration = tpl
+                tpl_id, tpl_name, tpl_duration, tpl_remind = tpl
                 if st.button(f"{tpl_name}\n{tpl_duration} мин.", key=f"tpl_db_{tpl_id}", use_container_width=True):
                     st.session_state.selected_template_name = tpl_name
                     st.session_state.selected_template_duration = tpl_duration
                     st.session_state.selected_template_all_day = False
+                    st.session_state.selected_template_remind_minutes = tpl_remind if tpl_remind is not None else 15
+                    st.session_state.selected_template_repeat = "Не повторять"
+                    st.session_state.selected_template_repeat_count = 1
+                    st.session_state.pop("repeat_count", None)
                     st.session_state.show_create_modal = True
                     st.rerun()
 
         default_templates = [
             {"id": 1, "title": "День рождения", "subtitle": "Весь день • ежегодно", "bg": "#fce4ec", "fg": "#d81b60",
-             "duration": 1440, "all_day": True},
+             "duration": 1440, "all_day": True, "remind": 1440, "repeat": "Каждый год", "repeat_count": 10},
             {"id": 2, "title": "Не забыть", "subtitle": "Весь день", "bg": "#fff9c4", "fg": "#fbc02d", "duration": 1440,
-             "all_day": True},
+             "all_day": True, "remind": 0, "repeat": "Не повторять", "repeat_count": 1},
             {"id": 3, "title": "Запись к врачу", "subtitle": "15:00–16:00", "bg": "#e3f2fd", "fg": "#1976d2",
-             "duration": 60, "all_day": False},
+             "duration": 60, "all_day": False, "remind": 30, "repeat": "Не повторять", "repeat_count": 1},
             {"id": 4, "title": "Тренировка", "subtitle": "18:00–19:00 • пн/ср/пт", "bg": "#e8f5e9", "fg": "#388e3c",
-             "duration": 60, "all_day": False}
+             "duration": 60, "all_day": False, "remind": 30, "repeat": "Не повторять", "repeat_count": 1}
         ]
 
         for tpl in default_templates:
@@ -205,5 +274,9 @@ def show_sidebar():
                 st.session_state.selected_template_name = tpl['title']
                 st.session_state.selected_template_duration = tpl['duration']
                 st.session_state.selected_template_all_day = tpl['all_day']
+                st.session_state.selected_template_remind_minutes = tpl['remind']
+                st.session_state.selected_template_repeat = tpl.get('repeat', 'Не повторять')
+                st.session_state.selected_template_repeat_count = tpl.get('repeat_count', 1)
+                st.session_state.pop("repeat_count", None)
                 st.session_state.show_create_modal = True
                 st.rerun()
